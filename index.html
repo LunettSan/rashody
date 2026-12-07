@@ -370,6 +370,30 @@ const parseNum = s => parseFloat(String(s).replace(/[\s ₽]|RUB|руб\.?/gi, 
 
 // ---------- clean bank description down to the shop name ----------
 // "Операция по карте ****1234, дата 05.12.2026, сумма 320.00 RUB, BURGER KING 0123 MOSCOW RUS" → "Burger King"
+// cities and countries that banks append to the shop name (Latin + Cyrillic)
+const CITY_LAT = new RegExp('\\b(' + [
+  'rus', 'ru', 'russia', 'rossiya', 'rf', 'g\\.\\s*[a-z-]+', 'moskva', 'moscow', 'msk', 'moskovskaya\\s*obl\\w*', 'mo\\s*obl\\w*',
+  'sankt[-\\s]?peter\\w*', 's[-.\\s]?peterbu\\w*', 'st\\.?\\s*peter\\w*', 'saint[-\\s]?peter\\w*', 'spb', 'piter',
+  'ekaterinbur\\w*', 'yekaterinbur\\w*', 'novosibirs\\w*', 'kazan', 'nizhn\\w*[-\\s]?novgorod', 'n\\.?\\s*novgorod', 'chelyabins\\w*',
+  'samara', 'omsk', 'rostov\\w*(-na-donu)?', 'ufa', 'krasnoyars\\w*', 'voronezh', 'perm', 'volgograd', 'krasnodar', 'saratov',
+  'tyumen', 'tolyatti', 'togliatti', 'izhevsk', 'barnaul', 'ulyanovsk', 'irkutsk', 'khabarovsk', 'habarovsk', 'yaroslavl',
+  'vladivostok', 'makhachkala', 'tomsk', 'orenburg', 'kemerovo', 'novokuznetsk', 'ryazan', 'astrakhan', 'penza', 'lipetsk',
+  'kirov', 'cheboksary', 'tula', 'kaliningrad', 'kursk', 'stavropol', 'sochi', 'tver', 'ivanovo', 'bryansk', 'belgorod',
+  'surgut', 'arkhangelsk', 'chita', 'kaluga', 'smolensk', 'kurgan', 'vologda', 'murmansk', 'tambov', 'petrozavodsk',
+  'kostroma', 'novorossiysk', 'yakutsk', 'khimki', 'podolsk', 'balashikha', 'mytishchi', 'korolev', 'lyubertsy', 'krasnogorsk',
+  'odintsovo', 'zelenograd', 'reutov', 'dolgoprudn\\w*', 'vidnoe', 'domodedovo', 'vnukovo', 'sheremetyevo', 'minsk', 'almaty', 'astana',
+].join('|') + ')\\b', 'gi');
+const CITY_RU = new RegExp('(^|[^а-яё])(' + [
+  'россия', 'рф', 'москва', 'моск\\.?\\s*обл\\.?', 'московская\\s+обл[а-яё.]*', 'мо', 'санкт-петербург', 'спб', 'с-петербург', 'питер',
+  'екатеринбург', 'новосибирск', 'казань', 'нижний\\s+новгород', 'н\\.\\s*новгород', 'челябинск', 'самара', 'омск',
+  'ростов(-на-дону)?', 'уфа', 'красноярск', 'воронеж', 'пермь', 'волгоград', 'краснодар', 'саратов', 'тюмень', 'тольятти',
+  'ижевск', 'барнаул', 'ульяновск', 'иркутск', 'хабаровск', 'ярославль', 'владивосток', 'махачкала', 'томск', 'оренбург',
+  'кемерово', 'новокузнецк', 'рязань', 'астрахань', 'пенза', 'липецк', 'киров', 'чебоксары', 'тула', 'калининград', 'курск',
+  'ставрополь', 'сочи', 'тверь', 'иваново', 'брянск', 'белгород', 'сургут', 'архангельск', 'чита', 'калуга', 'смоленск',
+  'курган', 'вологда', 'мурманск', 'тамбов', 'петрозаводск', 'кострома', 'новороссийск', 'якутск', 'химки', 'подольск',
+  'балашиха', 'мытищи', 'королёв', 'королев', 'люберцы', 'красногорск', 'одинцово', 'зеленоград', 'реутов', 'долгопрудный',
+  'видное', 'домодедово', 'внуково', 'шереметьево', 'минск', 'алматы', 'астана',
+].join('|') + ')(?=[^а-яё]|$)', 'gi');
 const JUNK = [
   /(операци[яи]|оплата|покупка|списание|плат[её]ж|отмена|возврат)\s+(по|с|со)\s+(карт[еыу]|сч[её]ту|сч[её]та)/gi,
   /оплата\s+(товаров\s+и\s+услуг|товаров|услуг)/gi,
@@ -381,18 +405,21 @@ const JUNK = [
   /(дата|время|сумма|код\s+авторизации|авторизация|rrn|arn|мсс|mcc|терминал|место\s+совершения|в\s+т\.?\s*ч\.?|ндс|статус|номер\s+операции)\s*[:№]?\s*[\d.,:\-/]*\s*(rub|rur|руб\.?|₽)?/gi,
   /\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, /\b\d{1,2}:\d{2}(:\d{2})?\b/g,
   /[-+]?\d[\d\s]*[.,]?\d*\s*(rub|rur|руб\.?|₽|usd|eur)(?![a-zа-я])/gi,
-  /\b(rus|ru|russia|rossiya|rf|g\.\s*\S+|moskva|moscow|msk|sankt[-\s]?peterbu\w*|st\.?\s*peterburg\w*|spb|ekaterinburg|novosibirsk|kazan|krasnodar|nizhn\w*\s*novgorod|samara|rostov\w*|ufa|perm|voronezh|chelyabinsk)\b/gi,
-  /(^|\s)(г\.|город)\s*[а-яё-]+/gi, /(по|с|со)\s+карт[а-яё]*/gi, /(россия|москва|санкт-петербург)/gi,
+  CITY_LAT, CITY_RU,
+  /(^|\s)(г\.|город)\s*[а-яё-]+/gi, /(по|с|со)\s+карт[а-яё]*/gi,
+  /(^|[^а-яё])(место|страна|город|адрес|регион|область|обл\.)(\s+(совершения|проведения|операции|покупки))?(?=[^а-яё]|$)/gi,
+  /\b(place|location|city|country|address)\b/gi,
   /\b[a-z]?\d{5,}\b/gi, /(^|\s)(ооо|оао|зао|пао|ао|ип|llc|ooo)(?=\s|$)/gi, /[«»\"“”„]/g,
 ];
 function cleanDesc(raw) {
-  let s = ' ' + String(raw || '').replace(/\s+/g, ' ') + ' ';
+  let s = ' ' + String(raw || '').replace(/_+/g, ' ').replace(/\s+/g, ' ') + ' ';
   for (const re of JUNK) s = s.replace(re, ' ');
   s = s.replace(/([a-zа-яё])\*([a-zа-яё])/gi, '$1 $2').replace(/\s\d{1,4}(?=[\s,.]*$)/, ' ');
   s = s.replace(/(\s*[,;:|/\\]+\s*)+/g, ', ').replace(/^[\s,.:;\-–—/\\|]+|[\s,.:;\-–—/\\|]+$/g, '').replace(/(,\s*)+/g, ', ').replace(/\s{2,}/g, ' ').trim();
   if (s.length < 2) return String(raw || '').trim();
   // BURGER KING → Burger King (only when it's all caps)
-  if (s === s.toUpperCase() && /[A-ZА-ЯЁ]{3}/.test(s)) s = s.toLowerCase().replace(/(^|[\s.\-'"«(])([a-zа-яё])/g, (m, a, b) => a + b.toUpperCase());
+  if (s === s.toUpperCase() && /[A-ZА-ЯЁ]{4}/.test(s)) // keep short words like KFC, MM, H&M in capitals
+    s = s.replace(/[A-ZА-ЯЁ0-9&']+/g, w => w.length <= 3 ? w : w[0] + w.slice(1).toLowerCase());
   return s;
 }
 
@@ -495,7 +522,7 @@ $('fileCsv').onchange = async e => {
 })();
 
 // one-time: clean up bank operations imported by older versions
-if (localStorage.getItem('cleanup.v') !== '2') {
+if (localStorage.getItem('cleanup.v') !== '3') {
   let n = 0;
   for (const i of items) if (i.src === 'bank') {
     i.raw ??= i.note;
@@ -503,7 +530,7 @@ if (localStorage.getItem('cleanup.v') !== '2') {
     if (note !== i.note) { i.note = note; n++; }
     if (i.cat === 'Другое') i.cat = mapCat(note, i.bankCat || '', i.mcc || '', i.raw);
   }
-  save(); localStorage.setItem('cleanup.v', '2');
+  save(); localStorage.setItem('cleanup.v', '3');
   if (n) setTimeout(() => toast(`Почистил описания: ${n} ${plural(n, "операция", "операции", "операций")}`), 150);
 }
 
