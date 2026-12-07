@@ -121,7 +121,7 @@
 <div class="sheet" id="menuSheet">
   <h2>Данные</h2>
   <button class="menu-btn" id="importCsvBtn">🏦 Импорт выписки из банка (Excel / CSV)</button>
-  <p class="hint">В приложении банка: выписка / история операций → выгрузить в Excel или CSV. Дубликаты пропускаются, поступления игнорируются.</p>
+  <p class="hint">В приложении банка: выписка / история операций → выгрузить в Excel или CSV. Дубликаты пропускаются, поступления игнорируются. Если категория не та — поменяй её у одной операции: приложение запомнит магазин и поправит остальные.</p>
   <button class="menu-btn" id="exportBtn">💾 Сохранить резервную копию</button>
   <button class="menu-btn" id="restoreBtn">📂 Восстановить из копии</button>
   <button class="menu-btn" id="csvOutBtn">📊 Экспорт в CSV (Excel)</button>
@@ -220,11 +220,21 @@ $('saveBtn').onclick = () => {
   const amount = parseFloat($('fAmount').value.replace(/\s/g, '').replace(',', '.'));
   if (!(amount > 0)) { toast('Введи сумму'); $('fAmount').focus(); return; }
   const data = { amount: Math.round(amount * 100) / 100, cat: selCat, note: $('fNote').value.trim(), date: $('fDate').value || ymd(new Date()) };
+  let msg = editing ? 'Изменено' : 'Добавлено';
+  // category changed by hand → remember it for this shop and fix the same shop elsewhere
+  if (editing && editing.cat !== data.cat && data.note) {
+    const k = ruleKey(data.note);
+    rules[k] = data.cat; localStorage.setItem(RULES_KEY, JSON.stringify(rules));
+    const same = items.filter(i => i !== editing && ruleKey(i.note) === k && i.cat !== data.cat);
+    same.forEach(i => i.cat = data.cat);
+    if (same.length) msg += `. «${data.note}» теперь всегда ${data.cat} (+${same.length})`;
+    else msg += `. Запомнил: «${data.note}» → ${data.cat}`;
+  }
   if (editing) Object.assign(editing, data);
   else items.push({ id: uid(), ts: Date.now(), ...data });
   save(); closeAll();
   const d = new Date(data.date + 'T00:00'); view = new Date(d.getFullYear(), d.getMonth(), 1);
-  render(); toast(editing ? 'Изменено' : 'Добавлено');
+  render(); toast(msg);
 };
 $('fAmount').onkeydown = e => { if (e.key === 'Enter') $('saveBtn').click(); };
 $('delBtn').onclick = () => {
@@ -358,16 +368,76 @@ function parseDate(s) {
 }
 const parseNum = s => parseFloat(String(s).replace(/[\s ₽]|RUB|руб\.?/gi, '').replace(',', '.'));
 
-// map bank category names to ours
-const CAT_MAP = [
-  [/супермаркет|продукт|grocer|пят[её]рочк|магнит|перекр[её]ст|вкусвилл|лента|ашан|дикси|самокат|лавка|metro c&c/i, 'Еда'],
-  [/ресторан|кафе|фастфуд|кофе|доставка еды|бургер|вкусно|kfc|ростикс|додо|шоколадниц/i, 'Кафе'],
-  [/транспорт|такси|топливо|азс|авто|каршеринг|метро|тройка|яндекс go|uber|лукойл|роснефть|газпромнефть/i, 'Транспорт'], [/жкх|коммунал|дом|ремонт|мебел/i, 'Дом'],
-  [/связь|мобильн|интернет|телеком/i, 'Связь'], [/аптек|медицин|здоров|клиник/i, 'Здоровье'],
-  [/одежд|обувь/i, 'Одежда'], [/развлеч|кино|игр|спорт|музык|театр/i, 'Развлечения'],
-  [/подписк|сервис/i, 'Подписки'], [/цвет|подар/i, 'Подарки'], [/перевод/i, 'Переводы'],
+// ---------- clean bank description down to the shop name ----------
+// "Операция по карте ****1234, дата 05.12.2026, сумма 320.00 RUB, BURGER KING 0123 MOSCOW RUS" → "Burger King"
+const JUNK = [
+  /(операци[яи]|оплата|покупка|списание|плат[её]ж|отмена|возврат)\s+(по|с|со)\s+(карт[еыу]|сч[её]ту|сч[её]та)/gi,
+  /оплата\s+(товаров\s+и\s+услуг|товаров|услуг)/gi,
+  /(безналичная\s+)?(оплата|покупка|списание|операция)(\s+в\s+(торговой\s+точке|магазине|интернете))?/gi,
+  /(с|по|со)?\s*(дебетов[а-яё]*|кредитн[а-яё]*|виртуальн[а-яё]*)?\s*карт[а-яё]*\s*(мир|visa|mastercard|maestro|unionpay)?\s*[№#]?\s*[*xх•]*\s*\d{4}\b/gi,
+  /(мир|visa|mastercard|maestro|unionpay)\s*[*xх•]*\s*\d{4}\b/gi, /в\s+(торговой\s+точке|магазине|интернете)/gi,
+  /\b\d{4,6}[*xх•]{2,}\d{4}\b/gi, /[*xх•]{2,}\s?\d{4}\b/gi, /\*\d{4}\b/g,
+  /(дата|время|сумма|код\s+авторизации|авторизация|rrn|arn|мсс|mcc|терминал|место\s+совершения|в\s+т\.?\s*ч\.?|ндс|статус|номер\s+операции)\s*[:№]?\s*[\d.,:\-/]*\s*(rub|rur|руб\.?|₽)?/gi,
+  /\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, /\b\d{1,2}:\d{2}(:\d{2})?\b/g,
+  /[-+]?\d[\d\s]*[.,]?\d*\s*(rub|rur|руб\.?|₽|usd|eur)(?![a-zа-я])/gi,
+  /\b(rus|ru|russia|rossiya|rf|g\.\s*\S+|moskva|moscow|msk|sankt[-\s]?peterbu\w*|st\.?\s*peterburg\w*|spb|ekaterinburg|novosibirsk|kazan|krasnodar|nizhn\w*\s*novgorod|samara|rostov\w*|ufa|perm|voronezh|chelyabinsk)\b/gi,
+  /(^|\s)(г\.|город)\s*[а-яё-]+/gi, /(по|с|со)\s+карт[а-яё]*/gi, /(россия|москва|санкт-петербург)/gi,
+  /\b[a-z]?\d{5,}\b/gi, /(^|\s)(ооо|оао|зао|пао|ао|ип|llc|ooo)(?=\s|$)/gi, /[«»\"“”„]/g,
 ];
-const mapCat = s => (CAT_MAP.find(([re]) => re.test(s || '')) || [, 'Другое'])[1];
+function cleanDesc(raw) {
+  let s = ' ' + String(raw || '').replace(/\s+/g, ' ') + ' ';
+  for (const re of JUNK) s = s.replace(re, ' ');
+  s = s.replace(/([a-zа-яё])\*([a-zа-яё])/gi, '$1 $2').replace(/\s\d{1,4}(?=[\s,.]*$)/, ' ');
+  s = s.replace(/\s*[,;|]+\s*/g, ', ').replace(/^[\s,.:;\-–—/]+|[\s,.:;\-–—/]+$/g, '').replace(/(,\s*)+/g, ', ').replace(/\s{2,}/g, ' ').trim();
+  if (s.length < 2) return String(raw || '').trim();
+  // BURGER KING → Burger King (only when it's all caps)
+  if (s === s.toUpperCase() && /[A-ZА-ЯЁ]{3}/.test(s)) s = s.toLowerCase().replace(/(^|[\s.\-'"«(])([a-zа-яё])/g, (m, a, b) => a + b.toUpperCase());
+  return s;
+}
+
+// ---------- categories ----------
+const CAT_MAP = [
+  [/вкусно\s*и\s*точк|vkusno|burger|бургер|mcdonald|макдон|kfc|rostics|ростикс|starbucks|cofix|coffee|кофе|кафе|cafe|ресторан|restoran|фастфуд|teremok|теремок|додо|dodo|pizza|пицц|суши|sushi|шоколадниц|shokoladnic|yandex\s*eda|яндекс\s*еда|delivery\s*club|stolovaya|столов|шаурм|shaurm|\bbar\b|(^|\s)бар(\s|$)|\bpub\b/i, 'Кафе'],
+  [/супермаркет|продукт|grocer|пят[её]рочк|pyaterochk|магнит|magnit|перекр[её]ст|perekrestok|вкусвилл|vkusvill|лента|lenta|ашан|auchan|дикси|dixy|самокат|samokat|лавка|lavka|metro\s*c&c|окей|okey|spar|азбука|azbuka|верный|verny|bristol|бристоль|красное\s*&?\s*белое|krasnoe|fix\s*price|светофор/i, 'Еда'],
+  [/такси|taxi|yandex\s*go|яндекс\s*go|uber|citymobil|ситимобил|транспорт|metro\b|метро|тройка|troika|mosgortrans|мосгортранс|ржд|rzd|аэрофлот|aeroflot|\bs7\b|победа|pobeda|топливо|азс|лукойл|lukoil|роснефть|rosneft|газпромнефть|gazpromneft|shell|tatneft|татнефть|каршеринг|delimobil|делимобиль|belka|ситидрайв|citydrive|парковк|parking|whoosh|юрент|urent/i, 'Транспорт'],
+  [/мтс|mts\b|билайн|beeline|мегафон|megafon|tele2|теле2|yota|ростелеком|rostelecom|связь|мобильн|интернет|телеком/i, 'Связь'],
+  [/аптек|apteka|ригла|rigla|озерки|ozerki|36[.,]6|горздрав|gorzdrav|здрав|медицин|клиник|clinic|стоматол|dental|инвитро|invitro|гемотест|лаборатор/i, 'Здоровье'],
+  [/одежд|обувь|zara|h&m|uniqlo|gloria\s*jeans|глория|sportmaster|спортмастер|lamoda|ламода|o'?stin|befree|zolla|kari|ecco|adidas|nike|love\s*republic|befree/i, 'Одежда'],
+  [/кино|cinema|kino|театр|концерт|ticket|билет|steam|playstation|xbox|nintendo|игр|game|боулинг|квест|музей|спорт|fitness|фитнес|бассейн/i, 'Развлечения'],
+  [/подписк|yandex\s*plus|яндекс\s*плюс|кинопоиск|kinopoisk|\bivi\b|okko|\bwink\b|start\.ru|more\.tv|spotify|netflix|youtube|apple\.com|itunes|google\s*\*|google\s*play|vk\s*(музыка|combo)|boosty|patreon|telegram\s*premium|chatgpt|openai|anthropic/i, 'Подписки'],
+  [/жкх|коммунал|квартплат|электроэнерг|мосэнерго|леруа|leroy|\bobi\b|(^|\s)оби(\s|$)|икеа|ikea|hoff|хофф|м\.?\s*видео|mvideo|эльдорадо|eldorado|\bdns\b|ситилинк|citilink|мебел|ремонт|хозтовар/i, 'Дом'],
+  [/цвет|flowers|подар|gift|детский\s*мир/i, 'Подарки'],
+  [/перевод|transfer|сбп|sbp|card2card|c2c/i, 'Переводы'],
+];
+// MCC (merchant category code) → category: most reliable signal when the bank gives it
+const MCC = [
+  [[5411, 5412, 5422, 5441, 5451, 5462, 5499, 5921], 'Еда'], [[5811, 5812, 5813, 5814], 'Кафе'],
+  [[4111, 4112, 4121, 4131, 4511, 4582, 4784, 4789, 5172, 5541, 5542, 5983, 7512, 7523, 3000], 'Транспорт'],
+  [[4812, 4814, 4816, 4899], 'Связь'], [[5122, 5912, 5047, 8011, 8021, 8031, 8041, 8042, 8043, 8049, 8050, 8062, 8071, 8099], 'Здоровье'],
+  [[5137, 5139, 5611, 5621, 5631, 5641, 5651, 5655, 5661, 5681, 5691, 5697, 5698, 5699, 5948], 'Одежда'],
+  [[5815, 5816, 5817, 5818, 4899, 5968], 'Подписки'], [[7832, 7841, 7911, 7922, 7929, 7932, 7933, 7941, 7991, 7992, 7993, 7994, 7996, 7997, 7998, 7999, 5945], 'Развлечения'],
+  [[4900, 5200, 5211, 5231, 5251, 5261, 5712, 5713, 5714, 5718, 5719, 5722, 5732, 5734, 5065], 'Дом'],
+  [[5992, 5947, 5193], 'Подарки'], [[4829, 6012, 6538, 6540], 'Переводы'],
+];
+const MCC_CAT = {}; for (const [codes, c] of MCC) for (const k of codes) MCC_CAT[k] ??= c;
+
+// what the user taught: shop name → category (set when you change a category by hand)
+const RULES_KEY = 'catRules.v1';
+const rules = JSON.parse(localStorage.getItem(RULES_KEY) || '{}');
+const ruleKey = s => String(s || '').toLowerCase().replace(/[^a-zа-яё0-9]+/g, ' ').trim();
+function ruleFor(note) {
+  const k = ruleKey(note); if (!k) return null;
+  if (rules[k]) return rules[k];
+  let best = null; for (const r in rules) if (r.length >= 3 && k.includes(r) && (!best || r.length > best.length)) best = r;
+  return best ? rules[best] : null;
+}
+function mapCat(note, bankCat = '', mcc = '', raw = '') {
+  const learned = ruleFor(note); if (learned) return learned;
+  const code = parseInt(String(mcc).match(/\d{4}/)?.[0] || String(raw || note).match(/(?:mcc|мсс)\D{0,3}(\d{4})/i)?.[1]);
+  if (MCC_CAT[code]) return MCC_CAT[code];
+  for (const s of [note, bankCat, raw]) { const hit = CAT_MAP.find(([re]) => re.test(String(s || '').replace(/[*_]/g, ' '))); if (hit) return hit[1]; }
+  return 'Другое';
+}
 
 $('importCsvBtn').onclick = () => $('fileCsv').click();
 $('fileCsv').onchange = async e => {
@@ -382,10 +452,11 @@ $('fileCsv').onchange = async e => {
     const cAmt = col(/сумма операции$/, /сумма операции/, /^сумма/, /сумм/, /amount/);
     const cDesc = col(/описание/, /назначение/, /контрагент/, /получатель/, /description/, /merchant/);
     const cCat = col(/категория/, /category/);
+    const cMcc = col(/^mcc$/, /^мсс$/, /mcc/);
     const cStatus = col(/статус/, /status/);
     const cOut = col(/расход|списан/), cIn = col(/приход|зачисл|поступл/);
 
-    const keys = new Set(items.map(i => `${i.date}|${i.amount}|${i.note}`));
+    const keys = new Set(items.map(i => `${i.date}|${i.amount}|${i.raw ?? i.note}`));
     let added = 0, skipped = 0;
     for (const r of rows.slice(hi + 1)) {
       if (cStatus >= 0 && /fail|отклон|ошиб/i.test(r[cStatus] || '')) continue;
@@ -394,12 +465,13 @@ $('fileCsv').onchange = async e => {
       if (cOut >= 0 && cOut !== cAmt) { amt = -Math.abs(parseNum(r[cOut])); if (!amt && cIn >= 0) continue; }
       else amt = parseNum(r[cAmt]);
       if (!date || !(amt < 0)) continue; // only expenses (negative)
-      const note = (r[cDesc] || '').trim();
+      const raw = (r[cDesc] || '').replace(/\s+/g, ' ').trim();
       const amount = Math.round(Math.abs(amt) * 100) / 100;
-      const k = `${date}|${amount}|${note}`;
+      const k = `${date}|${amount}|${raw}`;
       if (keys.has(k)) { skipped++; continue; }
       keys.add(k);
-      items.push({ id: uid(), ts: Date.now(), amount, cat: mapCat((r[cCat] || '') + ' ' + note), note, date, src: 'bank' });
+      const note = cleanDesc(raw);
+      items.push({ id: uid(), ts: Date.now(), amount, cat: mapCat(note, r[cCat] || '', cMcc >= 0 ? r[cMcc] : '', raw), note, raw, bankCat: r[cCat] || '', mcc: cMcc >= 0 ? r[cMcc] : '', date, src: 'bank' });
       added++;
     }
     save(); render(); closeAll();
@@ -416,10 +488,23 @@ $('fileCsv').onchange = async e => {
   const amount = parseNum(raw);
   history.replaceState(null, '', location.pathname);
   if (!(amount > 0)) return;
-  const cat = p.get('cat') && EMO[p.get('cat')] ? p.get('cat') : mapCat(p.get('note') || '');
+  const cat = p.get('cat') && EMO[p.get('cat')] ? p.get('cat') : mapCat(cleanDesc(p.get('note') || ''), '', '', p.get('note') || '');
   items.push({ id: uid(), ts: Date.now(), amount: Math.round(amount * 100) / 100, cat, note: p.get('note') || '', date: ymd(new Date()) });
   save(); setTimeout(() => toast(`Добавлено ${money(amount)}`), 100);
 })();
+
+// one-time: clean up bank operations imported by older versions
+if (localStorage.getItem('cleanup.v') !== '1') {
+  let n = 0;
+  for (const i of items) if (i.src === 'bank') {
+    i.raw ??= i.note;
+    const note = cleanDesc(i.raw);
+    if (note !== i.note) { i.note = note; n++; }
+    if (i.cat === 'Другое') i.cat = mapCat(note, i.bankCat || '', i.mcc || '', i.raw);
+  }
+  save(); localStorage.setItem('cleanup.v', '1');
+  if (n) setTimeout(() => toast(`Почистил описания у ${n} операций`), 150);
+}
 
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
