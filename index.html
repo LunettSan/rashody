@@ -120,15 +120,15 @@
 <!-- Menu -->
 <div class="sheet" id="menuSheet">
   <h2>Данные</h2>
-  <button class="menu-btn" id="importCsvBtn">🏦 Импорт выписки из банка (CSV)</button>
-  <p class="hint">В приложении банка: выписка / история операций → экспорт в CSV. Дубликаты пропускаются, поступления игнорируются.</p>
+  <button class="menu-btn" id="importCsvBtn">🏦 Импорт выписки из банка (Excel / CSV)</button>
+  <p class="hint">В приложении банка: выписка / история операций → выгрузить в Excel или CSV. Дубликаты пропускаются, поступления игнорируются.</p>
   <button class="menu-btn" id="exportBtn">💾 Сохранить резервную копию</button>
   <button class="menu-btn" id="restoreBtn">📂 Восстановить из копии</button>
   <button class="menu-btn" id="csvOutBtn">📊 Экспорт в CSV (Excel)</button>
   <p class="hint">Быстрое добавление по ссылке (для автоматизаций на телефоне):<br>
     <code id="quickUrl"></code></p>
   <p class="hint">Данные хранятся только в этом браузере на этом телефоне. Делай резервную копию время от времени.</p>
-  <input type="file" id="fileCsv" accept=".csv,text/csv,text/plain" hidden>
+  <input type="file" id="fileCsv" accept=".csv,.xlsx,.xls,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden>
   <input type="file" id="fileJson" accept=".json,application/json" hidden>
 </div>
 
@@ -280,8 +280,77 @@ function parseCSV(text) {
   if (cell || row.length) { row.push(cell); rows.push(row); }
   return rows.filter(r => r.some(c => c.trim()));
 }
+// ---------- Excel (.xlsx) reader, no libraries ----------
+async function unzip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), files = {};
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) throw new Error('Файл повреждён');
+  let p = dv.getUint32(eocd + 16, true);
+  const count = dv.getUint16(eocd + 10, true);
+  for (let n = 0; n < count; n++) {
+    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true);
+    const nameLen = dv.getUint16(p + 28, true), extra = dv.getUint16(p + 30, true), comment = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nameLen));
+    const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+    files[name] = { method, data: u8.subarray(start, start + size) };
+    p += 46 + nameLen + extra + comment;
+  }
+  return async name => {
+    const f = files[name]; if (!f) return null;
+    if (f.method === 0) return new TextDecoder().decode(f.data);
+    const stream = new Blob([f.data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Response(stream).text();
+  };
+}
+async function parseXLSX(buf) {
+  const read = await unzip(buf);
+  const xml = s => new DOMParser().parseFromString(s, 'application/xml');
+  const shared = [];
+  const ss = await read('xl/sharedStrings.xml');
+  if (ss) for (const si of xml(ss).getElementsByTagName('si')) shared.push([...si.getElementsByTagName('t')].map(t => t.textContent).join(''));
+  // first sheet in workbook order
+  let path = 'xl/worksheets/sheet1.xml';
+  const wb = await read('xl/workbook.xml'), rels = await read('xl/_rels/workbook.xml.rels');
+  if (wb && rels) {
+    const sheet = xml(wb).getElementsByTagName('sheet')[0];
+    const rid = sheet?.getAttribute('r:id') || sheet?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+    const rel = [...xml(rels).getElementsByTagName('Relationship')].find(r => r.getAttribute('Id') === rid);
+    if (rel) { const t = rel.getAttribute('Target'); path = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, ''); }
+  }
+  const sheetXml = await read(path);
+  if (!sheetXml) throw new Error('В файле нет листа с данными');
+  const rows = [];
+  for (const r of xml(sheetXml).getElementsByTagName('row')) {
+    const row = [];
+    for (const c of r.getElementsByTagName('c')) {
+      const ref = c.getAttribute('r') || '';
+      let col = 0; for (const ch of ref.replace(/\d+/, '')) col = col * 26 + ch.charCodeAt(0) - 64;
+      const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0]?.textContent ?? '';
+      const val = t === 's' ? shared[+v] ?? '' : t === 'inlineStr' ? [...c.getElementsByTagName('t')].map(x => x.textContent).join('') : v;
+      row[(col || row.length + 1) - 1] = val;
+    }
+    rows.push(Array.from(row, x => x ?? ''));
+  }
+  return rows.filter(r => r.some(c => String(c).trim()));
+}
+// many banks' ".xls" is really an HTML table
+function parseHTMLTable(text) {
+  const doc = new DOMParser().parseFromString(text, 'text/html');
+  return [...doc.querySelectorAll('tr')].map(tr => [...tr.querySelectorAll('td,th')].map(td => td.textContent.trim())).filter(r => r.some(c => c));
+}
+async function readStatement(f) {
+  const buf = await f.arrayBuffer(), b = new Uint8Array(buf, 0, 4);
+  if (b[0] === 0x50 && b[1] === 0x4b) return parseXLSX(buf);                       // .xlsx (zip)
+  if (b[0] === 0xd0 && b[1] === 0xcf) throw new Error('Старый формат .xls: открой файл и сохрани как .xlsx, либо выгрузи CSV');
+  const text = decode(buf);
+  return /^\s*</.test(text.replace(/^﻿/, '')) ? parseHTMLTable(text) : parseCSV(text);
+}
+
 function parseDate(s) {
-  s = s.trim();
+  s = String(s).trim();
+  if (/^\d{5}(\.\d+)?$/.test(s)) return ymd(new Date(Math.round((+s - 25569) * 86400000) + new Date().getTimezoneOffset() * 60000)); // Excel date number
   let m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
   if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
   m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -304,10 +373,10 @@ $('importCsvBtn').onclick = () => $('fileCsv').click();
 $('fileCsv').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
-    const rows = parseCSV(decode(await f.arrayBuffer()));
+    const rows = (await readStatement(f)).map(r => r.map(c => String(c ?? '')));
     const hi = rows.findIndex(r => r.some(c => /дата|date/i.test(c)) && r.some(c => /сумм|amount/i.test(c)));
     if (hi < 0) throw new Error('Не нашёл колонки «Дата» и «Сумма»');
-    const h = rows[hi].map(c => c.toLowerCase().trim());
+    const h = rows[hi].map(c => c.toLowerCase().trim().replace(/\s+/g, ' '));
     const col = (...res) => { for (const re of res) { const i = h.findIndex(c => re.test(c)); if (i >= 0) return i; } return -1; };
     const cDate = col(/дата операции/, /^дата/, /date/);
     const cAmt = col(/сумма операции$/, /сумма операции/, /^сумма/, /сумм/, /amount/);
