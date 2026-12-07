@@ -73,6 +73,9 @@
   .primary { background: var(--accent); color: #052e16; font-weight: 700; width: 100%; padding: 14px; border-radius: 14px; margin-top: 6px; }
   .danger { background: transparent; color: var(--danger); width: 100%; padding: 12px; margin-top: 4px; }
   .menu-btn { display: block; width: 100%; text-align: left; background: var(--bg); padding: 14px; border-radius: 12px; margin-bottom: 8px; }
+  .tpl { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--bg); border-radius: 10px; margin-bottom: 6px; font-size: 14px; }
+  .tpl span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .tpl button { background: transparent; color: var(--danger); font-size: 16px; padding: 4px 8px; }
   .hint { font-size: 13px; color: var(--muted); margin: 4px 0 12px; }
   code { background: var(--bg); padding: 2px 5px; border-radius: 6px; font-size: 12px; word-break: break-all; }
   .toast {
@@ -121,7 +124,8 @@
 <div class="sheet" id="menuSheet">
   <h2>Данные</h2>
   <button class="menu-btn" id="importCsvBtn">🏦 Импорт выписки из банка (Excel / CSV)</button>
-  <p class="hint">В приложении банка: выписка / история операций → выгрузить в Excel или CSV. Дубликаты пропускаются, поступления игнорируются. Если категория не та — поменяй её у одной операции: приложение запомнит магазин и поправит остальные.</p>
+  <p class="hint">В приложении банка: выписка / история операций → выгрузить в Excel или CSV. Дубликаты пропускаются, поступления игнорируются. Если название или категория не те — исправь у одной операции: остальные с таким же названием поправятся сами, а исправление запомнится для следующих выписок.</p>
+  <button class="menu-btn" id="tplBtn">📝 Шаблоны (переименования и категории)</button>
   <button class="menu-btn" id="exportBtn">💾 Сохранить резервную копию</button>
   <button class="menu-btn" id="restoreBtn">📂 Восстановить из копии</button>
   <button class="menu-btn" id="csvOutBtn">📊 Экспорт в CSV (Excel)</button>
@@ -130,6 +134,12 @@
   <p class="hint">Данные хранятся только в этом браузере на этом телефоне. Делай резервную копию время от времени.</p>
   <input type="file" id="fileCsv" accept=".csv,.xlsx,.xls,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden>
   <input type="file" id="fileJson" accept=".json,application/json" hidden>
+</div>
+
+<div class="sheet" id="tplSheet">
+  <h2>Шаблоны</h2>
+  <p class="hint">Создаются сами, когда ты меняешь название или категорию у операции. Удаление шаблона не меняет уже записанные операции.</p>
+  <div id="tplList"></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -221,10 +231,20 @@ $('saveBtn').onclick = () => {
   if (!(amount > 0)) { toast('Введи сумму'); $('fAmount').focus(); return; }
   const data = { amount: Math.round(amount * 100) / 100, cat: selCat, note: $('fNote').value.trim(), date: $('fDate').value || ymd(new Date()) };
   let msg = editing ? 'Изменено' : 'Добавлено';
+  const oldNote = editing?.note || '';
+  // renamed → rename every operation with the same name and keep it as a template for future imports
+  if (editing && oldNote && data.note && oldNote !== data.note) {
+    const from = ruleKey(oldNote);
+    setName(from, data.note);
+    const same = items.filter(i => i !== editing && ruleKey(i.note) === from);
+    same.forEach(i => i.note = data.note);
+    if (rules[from] && !rules[ruleKey(data.note)]) { rules[ruleKey(data.note)] = rules[from]; saveRules(); }
+    msg += same.length ? `. Переименовал ещё ${same.length}: «${oldNote}» → «${data.note}»` : `. Шаблон: «${oldNote}» → «${data.note}»`;
+  }
   // category changed by hand → remember it for this shop and fix the same shop elsewhere
   if (editing && editing.cat !== data.cat && data.note) {
     const k = ruleKey(data.note);
-    rules[k] = data.cat; localStorage.setItem(RULES_KEY, JSON.stringify(rules));
+    rules[k] = data.cat; saveRules();
     const same = items.filter(i => i !== editing && ruleKey(i.note) === k && i.cat !== data.cat);
     same.forEach(i => i.cat = data.cat);
     if (same.length) msg += `. «${data.note}» теперь всегда ${data.cat} (+${same.length})`;
@@ -245,6 +265,20 @@ $('delBtn').onclick = () => {
 $('prev').onclick = () => { view.setMonth(view.getMonth() - 1); render(); };
 $('next').onclick = () => { view.setMonth(view.getMonth() + 1); render(); };
 $('menuBtn').onclick = () => open('menuSheet');
+function renderTpl() {
+  const row = (type, k, text) => `<div class="tpl"><span>${text}</span><button data-type="${type}" data-k="${esc(k)}" aria-label="Удалить">✕</button></div>`;
+  const n = Object.keys(names).sort().map(k => row('name', k, `${esc(k)} → <b>${esc(names[k])}</b>`));
+  const c = Object.keys(rules).sort().map(k => row('cat', k, `${esc(k)} → ${EMO[rules[k]] || ''} ${esc(rules[k])}`));
+  $('tplList').innerHTML =
+    `<h3 class="sub">Переименования</h3>${n.join('') || '<p class="hint">Пока нет. Переименуй операцию — и все такие же переименуются.</p>'}` +
+    `<h3 class="sub">Категории</h3>${c.join('') || '<p class="hint">Пока нет. Поменяй категорию у операции — магазин запомнится.</p>'}`;
+}
+$('tplBtn').onclick = () => { closeAll(); renderTpl(); open('tplSheet'); };
+$('tplList').onclick = e => {
+  const b = e.target.closest('button[data-k]'); if (!b) return;
+  if (b.dataset.type === 'name') { delete names[b.dataset.k]; saveNames(); } else { delete rules[b.dataset.k]; saveRules(); }
+  renderTpl(); toast('Шаблон удалён');
+};
 
 // ---------- backup ----------
 function download(name, text, type) {
@@ -252,7 +286,7 @@ function download(name, text, type) {
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-$('exportBtn').onclick = () => download(`rashody-${ymd(new Date())}.json`, JSON.stringify(items, null, 1), 'application/json');
+$('exportBtn').onclick = () => download(`rashody-${ymd(new Date())}.json`, JSON.stringify({ items, catRules: rules, nameRules: names }, null, 1), 'application/json');
 $('csvOutBtn').onclick = () => {
   const rows = [['Дата', 'Сумма', 'Категория', 'Комментарий'], ...items.slice().sort((a, b) => a.date.localeCompare(b.date)).map(i => [i.date, String(i.amount).replace('.', ','), i.cat, i.note])];
   download(`rashody-${ymd(new Date())}.csv`, '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n'), 'text/csv');
@@ -261,8 +295,13 @@ $('restoreBtn').onclick = () => $('fileJson').click();
 $('fileJson').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
-    const data = JSON.parse(await f.text());
-    if (!Array.isArray(data)) throw 0;
+    let data = JSON.parse(await f.text());
+    if (!Array.isArray(data)) {
+      if (!Array.isArray(data?.items)) throw 0;
+      Object.assign(rules, data.catRules || {}); saveRules();
+      for (const k in data.nameRules || {}) names[k] ??= data.nameRules[k]; saveNames();
+      data = data.items;
+    }
     const ids = new Set(items.map(i => i.id)); let n = 0;
     for (const i of data) if (i.id && i.amount && i.date && !ids.has(i.id)) { items.push(i); n++; }
     save(); render(); closeAll(); toast(`Восстановлено: ${n}`);
@@ -452,7 +491,19 @@ const MCC_CAT = {}; for (const [codes, c] of MCC) for (const k of codes) MCC_CAT
 // what the user taught: shop name → category (set when you change a category by hand)
 const RULES_KEY = 'catRules.v1';
 const rules = JSON.parse(localStorage.getItem(RULES_KEY) || '{}');
+const saveRules = () => localStorage.setItem(RULES_KEY, JSON.stringify(rules));
 const ruleKey = s => String(s || '').toLowerCase().replace(/[^a-zа-яё0-9]+/g, ' ').trim();
+
+// rename templates: shop name as the bank writes it → the name you gave it
+const NAMES_KEY = 'nameRules.v1';
+const names = JSON.parse(localStorage.getItem(NAMES_KEY) || '{}');
+const saveNames = () => localStorage.setItem(NAMES_KEY, JSON.stringify(names));
+const applyName = n => names[ruleKey(n)] || n;
+function setName(fromKey, to) {
+  for (const k in names) if (ruleKey(names[k]) === fromKey) names[k] = to; // A→B then B→C: A goes to C too
+  names[fromKey] = to;
+  saveNames();
+}
 function ruleFor(note) {
   const k = ruleKey(note); if (!k) return null;
   if (rules[k]) return rules[k];
@@ -498,7 +549,7 @@ $('fileCsv').onchange = async e => {
       const k = `${date}|${amount}|${raw}`;
       if (keys.has(k)) { skipped++; continue; }
       keys.add(k);
-      const note = cleanDesc(raw);
+      const note = applyName(cleanDesc(raw));
       items.push({ id: uid(), ts: Date.now(), amount, cat: mapCat(note, r[cCat] || '', cMcc >= 0 ? r[cMcc] : '', raw), note, raw, bankCat: r[cCat] || '', mcc: cMcc >= 0 ? r[cMcc] : '', date, src: 'bank' });
       added++;
     }
@@ -516,8 +567,8 @@ $('fileCsv').onchange = async e => {
   const amount = parseNum(raw);
   history.replaceState(null, '', location.pathname);
   if (!(amount > 0)) return;
-  const cat = p.get('cat') && EMO[p.get('cat')] ? p.get('cat') : mapCat(cleanDesc(p.get('note') || ''), '', '', p.get('note') || '');
-  items.push({ id: uid(), ts: Date.now(), amount: Math.round(amount * 100) / 100, cat, note: p.get('note') || '', date: ymd(new Date()) });
+  const cat = p.get('cat') && EMO[p.get('cat')] ? p.get('cat') : mapCat(applyName(cleanDesc(p.get('note') || '')), '', '', p.get('note') || '');
+  items.push({ id: uid(), ts: Date.now(), amount: Math.round(amount * 100) / 100, cat, note: applyName(p.get('note') || ''), date: ymd(new Date()) });
   save(); setTimeout(() => toast(`Добавлено ${money(amount)}`), 100);
 })();
 
