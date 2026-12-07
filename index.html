@@ -377,6 +377,7 @@ const JUNK = [
   /(с|по|со)?\s*(дебетов[а-яё]*|кредитн[а-яё]*|виртуальн[а-яё]*)?\s*карт[а-яё]*\s*(мир|visa|mastercard|maestro|unionpay)?\s*[№#]?\s*[*xх•]*\s*\d{4}\b/gi,
   /(мир|visa|mastercard|maestro|unionpay)\s*[*xх•]*\s*\d{4}\b/gi, /в\s+(торговой\s+точке|магазине|интернете)/gi,
   /\b\d{4,6}[*xх•]{2,}\d{4}\b/gi, /[*xх•]{2,}\s?\d{4}\b/gi, /\*\d{4}\b/g,
+  /(^|[^а-яё])(созда[а-яё]*|транзакци[а-яё]*|операци[а-яё]*|обработк[а-яё]*|проведени[а-яё]*|совершени[а-яё]*|исполнени[а-яё]*|списани[а-яё]*|зачислени[а-яё]*|детал[а-яё]*|описани[а-яё]*|подробност[а-яё]*)(?=[^а-яё]|$)/gi,
   /(дата|время|сумма|код\s+авторизации|авторизация|rrn|arn|мсс|mcc|терминал|место\s+совершения|в\s+т\.?\s*ч\.?|ндс|статус|номер\s+операции)\s*[:№]?\s*[\d.,:\-/]*\s*(rub|rur|руб\.?|₽)?/gi,
   /\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b/g, /\b\d{1,2}:\d{2}(:\d{2})?\b/g,
   /[-+]?\d[\d\s]*[.,]?\d*\s*(rub|rur|руб\.?|₽|usd|eur)(?![a-zа-я])/gi,
@@ -388,7 +389,7 @@ function cleanDesc(raw) {
   let s = ' ' + String(raw || '').replace(/\s+/g, ' ') + ' ';
   for (const re of JUNK) s = s.replace(re, ' ');
   s = s.replace(/([a-zа-яё])\*([a-zа-яё])/gi, '$1 $2').replace(/\s\d{1,4}(?=[\s,.]*$)/, ' ');
-  s = s.replace(/\s*[,;|]+\s*/g, ', ').replace(/^[\s,.:;\-–—/]+|[\s,.:;\-–—/]+$/g, '').replace(/(,\s*)+/g, ', ').replace(/\s{2,}/g, ' ').trim();
+  s = s.replace(/(\s*[,;:|/\\]+\s*)+/g, ', ').replace(/^[\s,.:;\-–—/\\|]+|[\s,.:;\-–—/\\|]+$/g, '').replace(/(,\s*)+/g, ', ').replace(/\s{2,}/g, ' ').trim();
   if (s.length < 2) return String(raw || '').trim();
   // BURGER KING → Burger King (only when it's all caps)
   if (s === s.toUpperCase() && /[A-ZА-ЯЁ]{3}/.test(s)) s = s.toLowerCase().replace(/(^|[\s.\-'"«(])([a-zа-яё])/g, (m, a, b) => a + b.toUpperCase());
@@ -494,7 +495,7 @@ $('fileCsv').onchange = async e => {
 })();
 
 // one-time: clean up bank operations imported by older versions
-if (localStorage.getItem('cleanup.v') !== '1') {
+if (localStorage.getItem('cleanup.v') !== '2') {
   let n = 0;
   for (const i of items) if (i.src === 'bank') {
     i.raw ??= i.note;
@@ -502,8 +503,8 @@ if (localStorage.getItem('cleanup.v') !== '1') {
     if (note !== i.note) { i.note = note; n++; }
     if (i.cat === 'Другое') i.cat = mapCat(note, i.bankCat || '', i.mcc || '', i.raw);
   }
-  save(); localStorage.setItem('cleanup.v', '1');
-  if (n) setTimeout(() => toast(`Почистил описания у ${n} операций`), 150);
+  save(); localStorage.setItem('cleanup.v', '2');
+  if (n) setTimeout(() => toast(`Почистил описания: ${n} ${plural(n, "операция", "операции", "операций")}`), 150);
 }
 
 render();
