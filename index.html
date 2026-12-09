@@ -515,15 +515,29 @@ async function readStatement(f) {
   return /^\s*</.test(text.replace(/^﻿/, '')) ? parseHTMLTable(text) : parseCSV(text);
 }
 
+const MONTHS = ['янв', 'фев', 'мар', 'апр', 'ма', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 function parseDate(s) {
-  s = String(s).trim();
+  s = String(s).trim().replace(/^(\d{5}),(\d+)$/, '$1.$2');
+  let r = s.toLowerCase().match(/^(\d{1,2})\s+([а-яё]+)\.?\s+(\d{4})/); // 7 декабря 2026
+  if (r) { const mi = MONTHS.findIndex(x => r[2].startsWith(x) && !(x === 'ма' && r[2].startsWith('мар'))); if (mi >= 0) return `${r[3]}-${String(mi + 1).padStart(2, '0')}-${r[1].padStart(2, '0')}`; }
   if (/^\d{5}(\.\d+)?$/.test(s)) return ymd(new Date(Math.round((+s - 25569) * 86400000) + new Date().getTimezoneOffset() * 60000)); // Excel date number
   let m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})/);
   if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
-  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  m = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  const t = /[a-z]{3}/i.test(s) && Date.parse(s);
+  return t ? ymd(new Date(t)) : null;
 }
-const parseNum = s => parseFloat(String(s).replace(/[\s ₽]|RUB|руб\.?/gi, '').replace(',', '.'));
+function parseNum(s) {
+  let t = String(s).replace(/[\u2212\u2012-\u2015]/g, '-').replace(/[^\d.,+\-()]/g, '');
+  const neg = /^\(.*\)$/.test(t); t = t.replace(/[()]/g, '');
+  const lc = t.lastIndexOf(','), ld = t.lastIndexOf('.');
+  if (lc >= 0 && ld >= 0) t = lc > ld ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  else if (lc >= 0) t = (t.match(/,/g).length > 1 || /,\d{3}$/.test(t) && !/,\d{1,2}$/.test(t)) && t.split(',').slice(1).every(x => x.length === 3) ? t.replace(/,/g, '') : t.replace(',', '.');
+  else if ((t.match(/\./g) || []).length > 1) t = t.replace(/\./g, '');
+  const n = parseFloat(t);
+  return neg ? -Math.abs(n) : n;
+}
 
 // ---------- clean bank description down to the shop name ----------
 // "Операция по карте ****1234, дата 05.12.2026, сумма 320.00 RUB, BURGER KING 0123 MOSCOW RUS" → "Burger King"
@@ -638,7 +652,7 @@ function mapCat(note, bankCat = '', mcc = '', raw = '') {
 
 // table header: a row with a "date" and an "amount" title (titles have no digits, unlike summary lines above the table)
 const isTitle = (c, re) => re.test(c) && !/\d/.test(c) && String(c).length < 60;
-const headerRow = rows => rows.findIndex(r => r.some(c => isTitle(String(c), /дата|date/i)) && r.some(c => isTitle(String(c), /сумм|amount|расход|списан|приход|зачисл|поступл/i)));
+const headerRow = rows => rows.findIndex(r => r.some(c => isTitle(String(c), /дата|date/i)) && r.some(c => isTitle(String(c), /сумм|amount|расход|списан|приход|зачисл|поступл|debit|credit/i)));
 $('importCsvBtn').onclick = () => $('fileCsv').click();
 $('fileCsv').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -654,17 +668,36 @@ $('fileCsv').onchange = async e => {
     const cCat = col(/категория/, /category/);
     const cMcc = col(/^mcc$/, /^мсс$/, /mcc/);
     const cStatus = col(/статус/, /status/);
-    const cOut = col(/расход|списан/), cIn = col(/приход|зачисл|поступл/);
+    // separate out/in amount columns ("Расход", "Сумма списания"), not "Дата списания" or "Счёт списания"
+    const moneyCol = re => h.findIndex(c => re.test(c) && !/дата|date|сч[её]т|номер|карт|валют|тип|вид|статус|описан|назнач/.test(c));
+    let cOut = moneyCol(/расход|списан|дебет|debit/), cIn = moneyCol(/приход|зачисл|поступл|пополн|кредит|credit/);
+    if (cOut < 0 || cIn < 0 && cOut === cAmt) cOut = cIn = -1;
+    // "Тип операции": Списание / Пополнение, when amounts have no sign
+    const cKind = h.findIndex(c => /^(тип|вид|направлен|приход\/расход|расход\/приход|debit\/credit|operation type|type)/.test(c));
+    const data = rows.slice(hi + 1);
+    const cells = data.map(r => String(r[cAmt] ?? '').trim()).filter(Boolean);
+    const anyNeg = cells.some(c => parseNum(c) < 0);
+    const KIND_IN = /пополн|зачисл|поступл|приход|доход|кредит|credit|income|возврат/i;
 
     const keys = new Set(items.map(i => `${isInc(i) ? '+' : ''}${i.date}|${i.amount}|${i.raw ?? i.note}`));
     let added = 0, skipped = 0, incAdded = 0;
-    for (const r of rows.slice(hi + 1)) {
+    let badDate = 0, badAmt = 0, sample = null;
+    for (const r of data) {
       if (cStatus >= 0 && /fail|отклон|ошиб/i.test(r[cStatus] || '')) continue;
+      if (!r.some(c => String(c).trim())) continue;
       const date = parseDate(r[cDate] || '');
       let amt;
-      if (cOut >= 0 && cOut !== cAmt) { amt = -Math.abs(parseNum(r[cOut])); if (!amt && cIn >= 0) amt = Math.abs(parseNum(r[cIn])); }
-      else amt = parseNum(r[cAmt]);
-      if (!date || !amt) continue;
+      if (cOut >= 0) { amt = -Math.abs(parseNum(r[cOut]) || 0); if (!amt && cIn >= 0) amt = Math.abs(parseNum(r[cIn]) || 0); }
+      else {
+        const cell = String(r[cAmt] ?? '').trim();
+        amt = parseNum(cell);
+        if (amt && !anyNeg) {
+          if (cKind >= 0 && String(r[cKind]).trim()) amt = KIND_IN.test(r[cKind]) ? Math.abs(amt) : -Math.abs(amt);
+          else amt = /^\+/.test(cell) ? Math.abs(amt) : -Math.abs(amt); // unsigned = expense, "+" = income
+        }
+      }
+      if (!date) { badDate++; sample ||= r; continue; }
+      if (!amt) { badAmt++; sample ||= r; continue; }
       const inc = amt > 0, raw = (r[cDesc] || '').replace(/\s+/g, ' ').trim();
       if (inc && OWN_MOVE.test(raw + ' ' + (r[cCat] || ''))) continue;
       const amount = Math.round(Math.abs(amt) * 100) / 100;
@@ -675,6 +708,10 @@ $('fileCsv').onchange = async e => {
       const cat = inc ? incCat(raw, r[cCat]) : mapCat(note, r[cCat] || '', cMcc >= 0 ? r[cMcc] : '', raw);
       items.push({ id: uid(), ts: Date.now(), amount, cat, note, raw, bankCat: r[cCat] || '', mcc: cMcc >= 0 ? r[cMcc] : '', date, src: 'bank', ...(inc ? { type: 'inc' } : {}) });
       added++; if (inc) incAdded++;
+    }
+    if (!added && !skipped) {
+      const show = i => i >= 0 ? `«${rows[hi][i]}» = «${sample?.[i] ?? ''}»` : '';
+      throw new Error(`Ничего не нашёл. Строк в таблице: ${data.length}. ` + (sample ? `Не понял ${badDate ? 'дату' : 'сумму'}: ` + (badDate ? show(cDate) : show(cOut >= 0 ? cOut : cAmt)) : ''));
     }
     save(); render(); closeAll();
     toast(`Импортировано: ${added}` + (incAdded ? ` (доходов: ${incAdded})` : '') + (skipped ? `, дубликатов: ${skipped}` : ''));
