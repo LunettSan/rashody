@@ -76,6 +76,25 @@
   .tpl { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--bg); border-radius: 10px; margin-bottom: 6px; font-size: 14px; }
   .tpl span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .tpl button { background: transparent; color: var(--danger); font-size: 16px; padding: 4px 8px; }
+  .seg { display: flex; background: var(--bg); border-radius: 12px; padding: 3px; gap: 3px; margin-bottom: 10px; }
+  .seg button { flex: 1; padding: 8px; border-radius: 9px; background: transparent; font-size: 14px; color: var(--muted); }
+  .seg button.sel { background: var(--line); color: var(--text); }
+  .nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .nav .icon-btn { background: var(--bg); }
+  .chart { display: flex; align-items: flex-end; gap: 2px; height: 110px; margin: 12px 0 4px; }
+  .chart div { flex: 1; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; }
+  .chart div.zero { background: var(--line); }
+  .chart div.today { background: #86efac; }
+  .chart-x { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+  .obs { background: var(--bg); border-radius: 10px; padding: 10px 12px; margin-bottom: 6px; font-size: 14px; }
+  .card .obs { margin: 10px 0 0; }
+  .bar > i.over { background: var(--danger); }
+  .link { background: transparent; color: var(--accent); padding: 6px 0 0; font-size: 15px; }
+  .pay { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .pay:first-of-type { border-top: 0; }
+  .pay span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  h3.sub { margin: 16px 0 6px; font-weight: 600; }
+  select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 12px; font: inherit; margin-bottom: 8px; color-scheme: dark; }
   .hint { font-size: 13px; color: var(--muted); margin: 4px 0 12px; }
   code { background: var(--bg); padding: 2px 5px; border-radius: 6px; font-size: 12px; word-break: break-all; }
   .toast {
@@ -92,6 +111,7 @@
     <button class="icon-btn" id="prev" aria-label="Предыдущий месяц">‹</button>
     <h1 id="month"></h1>
     <button class="icon-btn" id="next" aria-label="Следующий месяц">›</button>
+    <button class="icon-btn" id="statBtn" aria-label="Статистика">📈</button>
     <button class="icon-btn" id="menuBtn" aria-label="Меню">⋯</button>
   </header>
 
@@ -100,7 +120,11 @@
     <div class="total" id="total">0 ₽</div>
     <div class="sub" id="avg"></div>
     <div id="bars"></div>
+    <div id="tip"></div>
   </section>
+
+  <section class="card" id="goalCard"></section>
+  <section class="card" id="upcoming"></section>
 
   <section id="list"></section>
 </main>
@@ -123,6 +147,9 @@
 <!-- Menu -->
 <div class="sheet" id="menuSheet">
   <h2>Данные</h2>
+  <button class="menu-btn" id="statBtn2">📈 Статистика и наблюдения</button>
+  <button class="menu-btn" id="subsBtn">🔁 Подписки и регулярные платежи</button>
+  <button class="menu-btn" id="goalBtn">🎯 Цель на неделю</button>
   <button class="menu-btn" id="importCsvBtn">🏦 Импорт выписки из банка (Excel / CSV)</button>
   <p class="hint">В приложении банка: выписка / история операций → выгрузить в Excel или CSV. Дубликаты пропускаются, поступления игнорируются. Если название или категория не те — исправь у одной операции: остальные с таким же названием поправятся сами, а исправление запомнится для следующих выписок.</p>
   <button class="menu-btn" id="tplBtn">📝 Шаблоны (переименования и категории)</button>
@@ -140,6 +167,34 @@
   <h2>Шаблоны</h2>
   <p class="hint">Создаются сами, когда ты меняешь название или категорию у операции. Удаление шаблона не меняет уже записанные операции.</p>
   <div id="tplList"></div>
+</div>
+
+<div class="sheet" id="statSheet">
+  <div class="seg" id="statSeg"><button data-p="day">День</button><button data-p="week">Неделя</button><button data-p="month">Месяц</button></div>
+  <div class="nav"><button class="icon-btn" id="sPrev" aria-label="Назад">‹</button><b id="sLabel"></b><button class="icon-btn" id="sNext" aria-label="Вперёд">›</button></div>
+  <div class="total" id="sTotal"></div>
+  <div class="sub" id="sCmp"></div>
+  <div id="sChart"></div>
+  <div id="sCats"></div>
+  <h3 class="sub">Наблюдения</h3>
+  <div id="sObs"></div>
+  <h3 class="sub">Где тратишь больше всего</h3>
+  <div id="sTop"></div>
+</div>
+
+<div class="sheet" id="subsSheet">
+  <h2>Подписки и регулярные</h2>
+  <div class="sub" id="subsTotal"></div>
+  <div id="subsList"></div>
+  <h3 class="sub" id="sFormTitle">Добавить</h3>
+  <input type="text" id="sName" placeholder="Название, например Яндекс Плюс" autocomplete="off">
+  <div class="row"><input type="text" id="sAmount" inputmode="decimal" placeholder="Сумма, ₽" autocomplete="off">
+    <select id="sPer"><option value="m">в месяц</option><option value="y">в год</option></select></div>
+  <div class="sub">Дата ближайшего списания</div>
+  <input type="date" id="sDate">
+  <button class="primary" id="sAdd">Добавить</button>
+  <div id="subsFound"></div>
+  <p class="hint">Здесь только напоминания: сами платежи попадут в расходы из выписки банка или вручную.</p>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -165,6 +220,7 @@ const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')
 const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2200); };
 
 function render() {
+  renderGoal(); renderUpcoming();
   const ym = ymd(view).slice(0, 7);
   $('month').textContent = view.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase()).replace(' г.', '');
   const month = items.filter(i => i.date.startsWith(ym)).sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
@@ -175,13 +231,10 @@ function render() {
   const days = ym === ymd(now).slice(0, 7) ? now.getDate() : new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
   $('avg').textContent = month.length ? `≈ ${money(Math.round(total / days))} в день · ${month.length} ${plural(month.length, 'операция', 'операции', 'операций')}` : '';
 
-  const byCat = {};
-  month.forEach(i => byCat[i.cat] = (byCat[i.cat] || 0) + i.amount);
-  const sorted = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
-  const max = sorted[0]?.[1] || 1;
-  $('bars').innerHTML = sorted.map(([c, s]) => `
-    <div class="bar-row"><span>${EMO[c] || '📦'} ${esc(c)}</span><span>${money(s)} · ${Math.round(s / total * 100)}%</span>
-    <div class="bar"><i style="width:${s / max * 100}%"></i></div></div>`).join('');
+  $('bars').innerHTML = catBars(month);
+  const [ma, mb] = range('month', view);
+  const tip = month.length ? observe('month', ma, mb, month, prevOf('month', view))[0] : '';
+  $('tip').innerHTML = tip ? `<div class="obs">${tip}</div>` : '';
 
   if (!month.length) { $('list').innerHTML = '<div class="empty">Пока нет расходов в этом месяце</div>'; return; }
   let html = '', cur = '';
@@ -197,6 +250,15 @@ function render() {
       <div class="sum">${money(i.amount)}</div></div>`;
   }
   $('list').innerHTML = html;
+}
+function catBars(list) {
+  const byCat = {}, total = list.reduce((s, i) => s + i.amount, 0);
+  list.forEach(i => byCat[i.cat] = (byCat[i.cat] || 0) + i.amount);
+  const sorted = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  const max = sorted[0]?.[1] || 1;
+  return sorted.map(([c, s]) => `
+    <div class="bar-row"><span>${EMO[c] || '📦'} ${esc(c)}</span><span>${money(Math.round(s))} · ${Math.round(s / total * 100)}%</span>
+    <div class="bar"><i style="width:${s / max * 100}%"></i></div></div>`).join('');
 }
 const plural = (n, one, few, many) => { const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many; };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -286,7 +348,7 @@ function download(name, text, type) {
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-$('exportBtn').onclick = () => download(`rashody-${ymd(new Date())}.json`, JSON.stringify({ items, catRules: rules, nameRules: names }, null, 1), 'application/json');
+$('exportBtn').onclick = () => download(`rashody-${ymd(new Date())}.json`, JSON.stringify({ items, catRules: rules, nameRules: names, subs, goal: +localStorage.getItem(GOAL_KEY) || 0 }, null, 1), 'application/json');
 $('csvOutBtn').onclick = () => {
   const rows = [['Дата', 'Сумма', 'Категория', 'Комментарий'], ...items.slice().sort((a, b) => a.date.localeCompare(b.date)).map(i => [i.date, String(i.amount).replace('.', ','), i.cat, i.note])];
   download(`rashody-${ymd(new Date())}.csv`, '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n'), 'text/csv');
@@ -300,6 +362,9 @@ $('fileJson').onchange = async e => {
       if (!Array.isArray(data?.items)) throw 0;
       Object.assign(rules, data.catRules || {}); saveRules();
       for (const k in data.nameRules || {}) names[k] ??= data.nameRules[k]; saveNames();
+      const sids = new Set(subs.map(x => x.id));
+      for (const x of data.subs || []) if (x.id && !sids.has(x.id)) subs.push(x); saveSubs();
+      if (data.goal && !localStorage.getItem(GOAL_KEY)) localStorage.setItem(GOAL_KEY, data.goal);
       data = data.items;
     }
     const ids = new Set(items.map(i => i.id)); let n = 0;
@@ -584,6 +649,235 @@ if (localStorage.getItem('cleanup.v') !== '3') {
   save(); localStorage.setItem('cleanup.v', '3');
   if (n) setTimeout(() => toast(`Почистил описания: ${n} ${plural(n, "операция", "операции", "операций")}`), 150);
 }
+
+// ---------- periods ----------
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const dayOnly = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const weekStart = d => addDays(dayOnly(d), -((d.getDay() + 6) % 7)); // Monday
+const inRange = (a, b) => items.filter(i => i.date >= a && i.date < b); // ymd strings, b exclusive
+const sumOf = list => list.reduce((s, i) => s + i.amount, 0);
+function range(p, d) {
+  if (p === 'day') { const a = dayOnly(d); return [a, addDays(a, 1)]; }
+  if (p === 'week') { const a = weekStart(d); return [a, addDays(a, 7)]; }
+  return [new Date(d.getFullYear(), d.getMonth(), 1), new Date(d.getFullYear(), d.getMonth() + 1, 1)];
+}
+// previous period; for the current week/month only the same number of days, so the comparison is fair
+function prevOf(p, d) {
+  const [a, b] = range(p, d), [pa, pb] = range(p, shift(p, d, -1)), today = dayOnly(new Date());
+  const cur = p !== 'day' && a <= today && today < b;
+  return inRange(ymd(pa), ymd(cur ? addDays(pa, Math.round((today - a) / 864e5) + 1) : pb));
+}
+function shift(p, d, n) {
+  if (p === 'day') return addDays(d, n);
+  if (p === 'week') return addDays(d, 7 * n);
+  return new Date(d.getFullYear(), d.getMonth() + n, 1);
+}
+const DOW = ['воскресеньям', 'понедельникам', 'вторникам', 'средам', 'четвергам', 'пятницам', 'субботам'];
+const fmtD = d => new Date(d + 'T00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+const perMonth = () => subs.reduce((s, x) => s + (x.per === 'y' ? x.amount / 12 : x.amount), 0);
+
+// observations about spending in [a, b); prev = the previous period (up to the same point if this one is current)
+function observe(p, a, b, list, prev) {
+  const out = [], total = sumOf(list), today = ymd(new Date());
+  if (!list.length) return out;
+  const cur = ymd(a) <= today && today < ymd(b);
+  if (p !== 'day') {
+    const by = l => l.reduce((m, i) => (m[i.cat] = (m[i.cat] || 0) + i.amount, m), {});
+    const c = by(list), pc = by(prev);
+    const than = p === 'week' ? (cur ? 'к тому же времени прошлой недели' : 'к прошлой неделе') : (cur ? 'к тому же времени прошлого месяца' : 'к прошлому месяцу');
+    const up = Object.keys(c).filter(k => pc[k] && c[k] >= Math.max(300, total * 0.05)).map(k => [k, c[k] / pc[k] - 1])
+      .filter(x => x[1] >= 0.3).sort((x, y) => y[1] - x[1])[0];
+    const down = Object.keys(pc).filter(k => pc[k] >= 300).map(k => [k, (c[k] || 0) / pc[k] - 1])
+      .filter(x => x[1] <= -0.3).sort((x, y) => x[1] - y[1])[0];
+    if (up) out.push(`${EMO[up[0]] || '📦'} ${up[0]}: <b>+${Math.round(up[1] * 100)}%</b> ${than} (${money(Math.round(pc[up[0]]))} → ${money(Math.round(c[up[0]]))})`);
+    if (down) out.push(`👍 ${down[0]}: <b>−${Math.round(-down[1] * 100)}%</b> ${than}`);
+    const fresh = Object.keys(c).filter(k => !pc[k] && c[k] >= Math.max(1000, total * 0.1)).sort((x, y) => c[y] - c[x])[0];
+    if (fresh && prev.length) out.push(`🆕 Новая статья расходов: ${EMO[fresh] || '📦'} ${fresh} — ${money(Math.round(c[fresh]))}`);
+  }
+  if (p === 'month' && cur) {
+    const day = new Date().getDate(), dim = addDays(b, -1).getDate();
+    if (day >= 3 && day < dim) out.push(`📈 Если так продолжится, за месяц выйдет ≈ <b>${money(Math.round(total / day * dim / 100) * 100)}</b>`);
+  }
+  if (p === 'week') {
+    const goal = +localStorage.getItem(GOAL_KEY) || 0;
+    if (goal) out.push(total <= goal ? `🎯 В цель укладываешься: ${money(Math.round(total))} из ${money(goal)}` : `🎯 Цель превышена на ${money(Math.round(total - goal))}`);
+  }
+  if (p === 'day') {
+    const m = sumOf(inRange(ymd(addDays(a, -30)), ymd(a))) / 30;
+    if (m > 0 && total > m * 1.5) out.push(`⚠️ В ${(total / m).toFixed(1).replace('.', ',')} раза больше обычного дня (≈ ${money(Math.round(m))})`);
+    else if (m > 0 && total < m * 0.6) out.push(`👍 Меньше, чем в обычный день (≈ ${money(Math.round(m))})`);
+  }
+  const big = list.reduce((x, y) => y.amount > x.amount ? y : x);
+  if (list.length > 2) out.push(`💰 Самая крупная трата — ${esc(big.note || big.cat)}, ${money(big.amount)}${p === 'day' ? '' : ' (' + fmtD(big.date) + ')'}`);
+  const small = list.filter(i => i.amount < 500);
+  if (small.length >= 5) out.push(`☕ ${small.length} ${plural(small.length, 'мелкая трата', 'мелкие траты', 'мелких трат')} до 500 ₽ — в сумме <b>${money(Math.round(sumOf(small)))}</b>`);
+  if (p === 'month' && list.length >= 10) {
+    const w = [0, 0, 0, 0, 0, 0, 0], n = [0, 0, 0, 0, 0, 0, 0];
+    for (let d = new Date(a); d < b && ymd(d) <= today; d = addDays(d, 1)) n[d.getDay()]++;
+    list.forEach(i => w[new Date(i.date + 'T00:00').getDay()] += i.amount);
+    const avg = w.map((s, k) => n[k] ? s / n[k] : 0), all = total / (n.reduce((x, y) => x + y, 0) || 1);
+    const top = avg.indexOf(Math.max(...avg));
+    if (avg[top] > all * 1.4) out.push(`📅 Больше всего тратишь по ${DOW[top]} — в среднем ${money(Math.round(avg[top]))} за день`);
+  }
+  if (p === 'month' && subs.length) out.push(`🔁 Подписки и регулярные платежи — ${money(Math.round(perMonth()))} в месяц`);
+  return out;
+}
+function topPlaces(list) {
+  const g = {};
+  list.forEach(i => { if (!i.note) return; const k = ruleKey(i.note); g[k] ??= { name: i.note, n: 0, s: 0 }; g[k].n++; g[k].s += i.amount; });
+  return Object.values(g).sort((x, y) => y.s - x.s).slice(0, 5);
+}
+
+// ---------- statistics sheet ----------
+let statP = 'month', statD = new Date();
+function renderStats() {
+  document.querySelectorAll('#statSeg button').forEach(b => b.classList.toggle('sel', b.dataset.p === statP));
+  const [a, b] = range(statP, statD);
+  const today = dayOnly(new Date()), last = addDays(b, -1);
+  $('sLabel').textContent = statP === 'day' ? a.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' })
+    : statP === 'week' ? (a.getMonth() === last.getMonth() ? a.getDate() : a.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })) + ' – ' + last.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })
+    : a.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase()).replace(' г.', '');
+  $('sNext').style.visibility = b > today ? 'hidden' : '';
+  const list = inRange(ymd(a), ymd(b)), total = sumOf(list);
+  // the current week/month is compared with the same number of days of the previous one
+  const cur = statP !== 'day' && a <= today && today < b;
+  const prev = prevOf(statP, statD), pt = sumOf(prev), diff = pt ? Math.round((total / pt - 1) * 100) : 0;
+  const than = { day: 'чем накануне', week: cur ? 'чем за то же время прошлой недели' : 'чем на прошлой неделе', month: cur ? 'чем за то же время прошлого месяца' : 'чем в прошлом месяце' }[statP];
+  $('sTotal').textContent = money(Math.round(total * 100) / 100);
+  $('sCmp').textContent = `${list.length} ${plural(list.length, 'операция', 'операции', 'операций')}` +
+    (!pt ? '' : !diff ? ` · столько же, ${than.replace('чем', 'сколько')}` : ` · ${diff > 0 ? '▲' : '▼'} на ${Math.abs(diff)}% ${diff > 0 ? 'больше' : 'меньше'}, ${than}`);
+  if (statP === 'day') $('sChart').innerHTML = '';
+  else {
+    const days = [];
+    for (let d = new Date(a); d < b; d = addDays(d, 1)) days.push(d);
+    const sums = days.map(d => sumOf(inRange(ymd(d), ymd(addDays(d, 1)))));
+    const mx = Math.max(...sums) || 1;
+    const lbl = statP === 'week' ? ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] : ['1', '10', '20', String(days.length)];
+    $('sChart').innerHTML = `<div class="chart">${sums.map((s, k) => `<div class="${s ? '' : 'zero'}${+days[k] === +today ? ' today' : ''}" style="height:${s / mx * 100}%"></div>`).join('')}</div>
+      <div class="chart-x">${lbl.map(x => `<span>${x}</span>`).join('')}</div>`;
+  }
+  $('sCats').innerHTML = catBars(list);
+  const obs = observe(statP, a, b, list, prev);
+  $('sObs').innerHTML = obs.map(o => `<div class="obs">${o}</div>`).join('') || '<p class="hint">Пока мало данных за этот период.</p>';
+  $('sTop').innerHTML = topPlaces(list).map(t => `<div class="pay"><span>${esc(t.name)}</span><span>${t.n}× · ${money(Math.round(t.s))}</span></div>`).join('') || '<p class="hint">—</p>';
+}
+const openStats = () => {
+  closeAll();
+  statD = ymd(view).slice(0, 7) === ymd(new Date()).slice(0, 7) ? new Date() : new Date(view);
+  renderStats(); open('statSheet');
+};
+$('statBtn').onclick = openStats; $('statBtn2').onclick = openStats;
+$('statSeg').onclick = e => { const b = e.target.closest('button'); if (b) { statP = b.dataset.p; renderStats(); } };
+$('sPrev').onclick = () => { statD = shift(statP, statD, -1); renderStats(); };
+$('sNext').onclick = () => { statD = shift(statP, statD, 1); renderStats(); };
+
+// ---------- weekly goal ----------
+const GOAL_KEY = 'goal.v1';
+function renderGoal() {
+  const goal = +localStorage.getItem(GOAL_KEY) || 0;
+  const [a, b] = range('week', new Date());
+  const spent = sumOf(inRange(ymd(a), ymd(b)));
+  if (!goal) { $('goalCard').innerHTML = `<div class="sub">На этой неделе: ${money(Math.round(spent))}</div><button class="link">🎯 Поставить цель на неделю</button>`; return; }
+  const left = goal - spent, daysLeft = 7 - (new Date().getDay() + 6) % 7;
+  $('goalCard').innerHTML = `<div class="bar-row" style="margin:0"><span>🎯 Цель на неделю</span><span>${money(Math.round(spent))} из ${money(goal)}</span>
+    <div class="bar"><i class="${left < 0 ? 'over' : ''}" style="width:${Math.min(100, spent / goal * 100)}%"></i></div></div>
+    <div class="sub" style="margin-top:6px">${left >= 0 ? `Осталось ${money(Math.round(left))} · можно ≈ ${money(Math.floor(left / daysLeft))} в день до воскресенья` : `Перерасход ${money(Math.round(-left))}`}</div>`;
+}
+function setGoal() {
+  const v = prompt('Сколько можно потратить за неделю (пн–вс)? Пусто или 0 — убрать цель', localStorage.getItem(GOAL_KEY) || '');
+  if (v === null) return;
+  const n = parseFloat(v.replace(/\s/g, '').replace(',', '.')) || 0;
+  if (n > 0) localStorage.setItem(GOAL_KEY, Math.round(n)); else localStorage.removeItem(GOAL_KEY);
+  render(); toast(n > 0 ? `Цель: ${money(Math.round(n))} в неделю` : 'Цель убрана');
+}
+$('goalCard').onclick = setGoal;
+$('goalBtn').onclick = () => { closeAll(); setGoal(); };
+
+// ---------- subscriptions & recurring payments ----------
+const SUBS_KEY = 'subs.v1';
+const subs = JSON.parse(localStorage.getItem(SUBS_KEY) || '[]'); // {id, name, amount, date: any past or next payment, per: 'm' | 'y'}
+const saveSubs = () => localStorage.setItem(SUBS_KEY, JSON.stringify(subs));
+function nextPay(x) {
+  const today = ymd(new Date()), a = new Date(x.date + 'T00:00'), day = a.getDate();
+  let y = a.getFullYear(), m = a.getMonth();
+  for (let k = 0; k < 600; k++) {
+    const d = new Date(y, m, Math.min(day, new Date(y, m + 1, 0).getDate()));
+    if (ymd(d) >= today) return d;
+    if (x.per === 'y') y++; else m++;
+  }
+  return dayOnly(new Date());
+}
+const inDays = d => { const n = Math.round((d - dayOnly(new Date())) / 864e5); return n === 0 ? 'сегодня' : n === 1 ? 'завтра' : `через ${n} ${plural(n, 'день', 'дня', 'дней')}`; };
+function renderUpcoming() {
+  if (!subs.length) { $('upcoming').style.display = 'none'; return; }
+  const list = subs.map(x => ({ x, d: nextPay(x) })).sort((p, q) => p.d - q.d).slice(0, 5);
+  $('upcoming').style.display = '';
+  $('upcoming').innerHTML = `<div class="sub" style="display:flex;justify-content:space-between;margin-bottom:4px"><span>Ближайшие платежи</span><span>${money(Math.round(perMonth()))} в мес.</span></div>` +
+    list.map(({ x, d }) => `<div class="pay"><span>🔁 ${esc(x.name)}</span><span>${money(x.amount)} · ${inDays(d)}</span></div>`).join('');
+}
+// operations that repeat monthly: same name, one payment a month for 2+ months in a row, similar amount and day
+function findRecurring() {
+  const g = {}, have = new Set(subs.map(x => ruleKey(x.name)));
+  const now = new Date(), nowIdx = now.getFullYear() * 12 + now.getMonth();
+  items.forEach(i => { if (i.note && !have.has(ruleKey(i.note))) (g[ruleKey(i.note)] ??= []).push(i); });
+  const out = [];
+  for (const arr of Object.values(g)) {
+    const byM = {};
+    arr.forEach(i => (byM[i.date.slice(0, 7)] ??= []).push(i));
+    const ms = Object.keys(byM).sort();
+    if (ms.length < 2 || ms.some(m => byM[m].length > 1)) continue;
+    const idx = ms.map(m => +m.slice(0, 4) * 12 + +m.slice(5, 7) - 1);
+    if (idx.some((v, j) => j && v - idx[j - 1] !== 1) || nowIdx - idx[idx.length - 1] > 1) continue;
+    const list = ms.map(m => byM[m][0]), amts = list.map(i => i.amount), days = list.map(i => +i.date.slice(8));
+    if (Math.max(...amts) > Math.min(...amts) * 1.15 || Math.max(...days) - Math.min(...days) > 4) continue;
+    const last = list[list.length - 1];
+    out.push({ name: last.note, amount: last.amount, date: last.date, n: list.length });
+  }
+  return out.sort((p, q) => q.n - p.n || q.amount - p.amount);
+}
+let editSub = null, found = [];
+function renderSubs() {
+  $('subsTotal').textContent = subs.length ? `Всего ≈ ${money(Math.round(perMonth()))} в месяц · ${money(Math.round(perMonth() * 12))} в год` : 'Пока пусто — добавь вручную или выбери из найденных ниже.';
+  $('subsList').innerHTML = subs.map(x => ({ x, d: nextPay(x) })).sort((p, q) => p.d - q.d).map(({ x, d }) =>
+    `<div class="tpl" data-id="${x.id}"><span>🔁 <b>${esc(x.name)}</b><br><span class="sub">${money(x.amount)} ${x.per === 'y' ? 'в год' : 'в месяц'} · ${fmtD(ymd(d))}, ${inDays(d)}</span></span><button data-del="${x.id}" aria-label="Удалить">✕</button></div>`).join('');
+  found = findRecurring();
+  $('subsFound').innerHTML = found.length ? `<h3 class="sub">Похоже на регулярные платежи</h3>` + found.map((f, k) =>
+    `<div class="tpl"><span>${esc(f.name)}<br><span class="sub">${money(f.amount)} · ${f.n} ${plural(f.n, 'месяц', 'месяца', 'месяцев')} подряд, ~${+f.date.slice(8)} числа</span></span><button data-found="${k}" style="color:var(--accent)" aria-label="Добавить">＋</button></div>`).join('') : '';
+  $('sFormTitle').textContent = editSub ? `Изменить «${editSub.name}»` : 'Добавить';
+  $('sAdd').textContent = editSub ? 'Сохранить' : 'Добавить';
+}
+function fillSubForm(x) {
+  editSub = x || null;
+  $('sName').value = x?.name || ''; $('sAmount').value = x ? String(x.amount).replace('.', ',') : '';
+  $('sPer').value = x?.per || 'm'; $('sDate').value = x ? ymd(nextPay(x)) : ymd(new Date());
+}
+$('subsBtn').onclick = () => { closeAll(); fillSubForm(); renderSubs(); open('subsSheet'); };
+$('upcoming').onclick = () => $('subsBtn').click();
+$('sAdd').onclick = () => {
+  const name = $('sName').value.trim(), amount = parseFloat($('sAmount').value.replace(/\s/g, '').replace(',', '.'));
+  if (!name) { toast('Введи название'); return; }
+  if (!(amount > 0)) { toast('Введи сумму'); return; }
+  const data = { name, amount: Math.round(amount * 100) / 100, per: $('sPer').value, date: $('sDate').value || ymd(new Date()) };
+  toast(editSub ? 'Сохранено' : `Добавлено: ${name}`);
+  if (editSub) Object.assign(editSub, data); else subs.push({ id: uid(), ...data });
+  saveSubs(); fillSubForm(); renderSubs(); render();
+};
+$('subsList').onclick = e => {
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    const k = subs.findIndex(x => x.id === del.dataset.del);
+    if (k >= 0 && confirm(`Удалить «${subs[k].name}»?`)) { subs.splice(k, 1); saveSubs(); fillSubForm(); renderSubs(); render(); }
+    return;
+  }
+  const row = e.target.closest('[data-id]');
+  if (row) { fillSubForm(subs.find(x => x.id === row.dataset.id)); renderSubs(); $('sName').scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+};
+$('subsFound').onclick = e => {
+  const b = e.target.closest('[data-found]'); if (!b) return;
+  const f = found[+b.dataset.found];
+  subs.push({ id: uid(), name: f.name, amount: f.amount, per: 'm', date: f.date });
+  saveSubs(); renderSubs(); render(); toast(`Добавлено: ${f.name}`);
+};
 
 render();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
