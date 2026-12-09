@@ -652,7 +652,20 @@ function mapCat(note, bankCat = '', mcc = '', raw = '') {
 
 // table header: a row with a "date" and an "amount" title (titles have no digits, unlike summary lines above the table)
 const isTitle = (c, re) => re.test(c) && !/\d/.test(c) && String(c).length < 60;
-const headerRow = rows => rows.findIndex(r => r.some(c => isTitle(String(c), /дата|date/i)) && r.some(c => isTitle(String(c), /сумм|amount|расход|списан|приход|зачисл|поступл|debit|credit/i)));
+// date column of a header row: operation date first; never "Дата открытия счёта", "Дата рождения", "Дата формирования"
+const NOT_OP_DATE = /открыт|закрыт|рожд|формир|выдач|выписк|печат|договор/i;
+const dateCol = h => { for (const re of [/дата (операции|транзакции|совершения)/i, /^дата/i, /дата|date/i]) { const i = h.findIndex(c => isTitle(String(c), re) && !NOT_OP_DATE.test(c)); if (i >= 0) return i; } return -1; };
+// a statement can have several title-like rows (account info, totals); take the one with the most dated rows under it
+function headerRow(rows) {
+  let best = -1, bestN = -1;
+  rows.forEach((r, i) => {
+    const d = dateCol(r);
+    if (d < 0 || !r.some(c => isTitle(String(c), /сумм|amount|расход|списан|приход|зачисл|поступл|debit|credit/i))) return;
+    const n = rows.slice(i + 1, i + 60).filter(x => parseDate(x[d] ?? '')).length;
+    if (n > bestN) { best = i; bestN = n; }
+  });
+  return best;
+}
 $('importCsvBtn').onclick = () => $('fileCsv').click();
 $('fileCsv').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -662,7 +675,7 @@ $('fileCsv').onchange = async e => {
     if (hi < 0) throw new Error("Не нашёл колонки «Дата» и «Сумма»");
     const h = rows[hi].map(c => c.toLowerCase().trim().replace(/\s+/g, ' '));
     const col = (...res) => { for (const re of res) { const i = h.findIndex(c => re.test(c)); if (i >= 0) return i; } return -1; };
-    const cDate = col(/дата операции/, /^дата/, /date/);
+    const cDate = dateCol(rows[hi]);
     const cAmt = col(/сумма операции$/, /сумма операции/, /^сумма/, /сумм/, /amount/);
     const cDesc = col(/описание/, /назначение/, /контрагент/, /получатель/, /description/, /merchant/);
     const cCat = col(/категория/, /category/);
