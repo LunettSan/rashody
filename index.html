@@ -488,10 +488,29 @@ function parseHTMLTable(text) {
   const doc = new DOMParser().parseFromString(text, 'text/html');
   return [...doc.querySelectorAll('tr')].map(tr => [...tr.querySelectorAll('td,th')].map(td => td.textContent.trim())).filter(r => r.some(c => c));
 }
+// full Excel reader (.xls and .xlsx), loaded only when needed
+let sheetJs;
+const loadSheetJs = () => sheetJs ||= new Promise((ok, fail) => {
+  const sc = document.createElement('script');
+  sc.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+  sc.onload = () => ok(window.XLSX);
+  sc.onerror = () => { sheetJs = null; fail(new Error('Нет интернета, чтобы прочитать Excel')); };
+  document.head.append(sc);
+});
+async function parseExcel(buf) {
+  const X = await loadSheetJs();
+  const wb = X.read(new Uint8Array(buf), { type: 'array' });
+  // the sheet that has the operations table
+  const sheets = wb.SheetNames.map(n => X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }));
+  return sheets.find(r => headerRow(r) >= 0) || sheets[0] || [];
+}
 async function readStatement(f) {
   const buf = await f.arrayBuffer(), b = new Uint8Array(buf, 0, 4);
-  if (b[0] === 0x50 && b[1] === 0x4b) return parseXLSX(buf);                       // .xlsx (zip)
-  if (b[0] === 0xd0 && b[1] === 0xcf) throw new Error('Старый формат .xls: открой файл и сохрани как .xlsx, либо выгрузи CSV');
+  const zip = b[0] === 0x50 && b[1] === 0x4b, ole = b[0] === 0xd0 && b[1] === 0xcf;
+  if (zip || ole) {
+    try { return await parseExcel(buf); }
+    catch (e) { if (ole) throw e; return parseXLSX(buf); }
+  }
   const text = decode(buf);
   return /^\s*</.test(text.replace(/^﻿/, '')) ? parseHTMLTable(text) : parseCSV(text);
 }
@@ -617,12 +636,15 @@ function mapCat(note, bankCat = '', mcc = '', raw = '') {
   return 'Другое';
 }
 
+// table header: a row with a "date" and an "amount" title (titles have no digits, unlike summary lines above the table)
+const isTitle = (c, re) => re.test(c) && !/\d/.test(c) && String(c).length < 60;
+const headerRow = rows => rows.findIndex(r => r.some(c => isTitle(String(c), /дата|date/i)) && r.some(c => isTitle(String(c), /сумм|amount|расход|списан|приход|зачисл|поступл/i)));
 $('importCsvBtn').onclick = () => $('fileCsv').click();
 $('fileCsv').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const rows = (await readStatement(f)).map(r => r.map(c => String(c ?? '')));
-    const hi = rows.findIndex(r => r.some(c => /дата|date/i.test(c)) && r.some(c => /сумм|amount|расход|списан|приход|зачисл|поступл/i.test(c)));
+    const hi = headerRow(rows);
     if (hi < 0) throw new Error("Не нашёл колонки «Дата» и «Сумма»");
     const h = rows[hi].map(c => c.toLowerCase().trim().replace(/\s+/g, ' '));
     const col = (...res) => { for (const re of res) { const i = h.findIndex(c => re.test(c)); if (i >= 0) return i; } return -1; };
@@ -656,7 +678,7 @@ $('fileCsv').onchange = async e => {
     }
     save(); render(); closeAll();
     toast(`Импортировано: ${added}` + (incAdded ? ` (доходов: ${incAdded})` : '') + (skipped ? `, дубликатов: ${skipped}` : ''));
-  } catch (err) { toast(err.message || 'Не удалось прочитать CSV'); }
+  } catch (err) { console.error(err); toast(err.message || 'Не удалось прочитать файл'); }
 };
 
 // ---------- quick add via URL: ?amount=350&note=Магнит&cat=Еда ----------
