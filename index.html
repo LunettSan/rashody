@@ -209,8 +209,20 @@ const CATS = [
 const EMO = Object.fromEntries(CATS);
 const INC_CATS = [
   ['Зарплата', '💼'], ['Подработка', '💻'], ['Кэшбэк', '💳'], ['Переводы', '📥'],
-  ['Подарки', '🎁'], ['Продажа', '🏷️'], ['Проценты', '🏦'], ['Другое', '💰'],
+  ['Подарки', '🎁'], ['Продажа', '🏷️'], ['Проценты', '🏦'], ['Возврат', '↩️'], ['Другое', '💰'],
 ];
+// category of an incoming payment by its description
+const INC_MAP = [
+  ['Зарплата', /зарплат|заработн|аванс|оклад|преми[яи]|salary|payroll/i],
+  ['Возврат', /возврат|отмена|refund|reversal|chargeback/i],
+  ['Кэшбэк', /кэшб[эе]к|кешб[эе]к|cash ?back|бонус|балл/i],
+  ['Проценты', /процент|капитализ|вклад|накопит|interest/i],
+  ['Продажа', /авито|avito|юла|продаж/i],
+  ['Переводы', /перевод|сбп|с карты|transfer|от [а-яё]+ [а-яё]\./i],
+];
+const incCat = (...t) => (INC_MAP.find(([, re]) => t.some(x => re.test(x || ''))) || ['Другое'])[0];
+// money moved between your own accounts is not income
+const OWN_MOVE = /между (сво|собствен)|сво(их|ими) счет|own account|с накопительного|со вклада|снятие|погашени/i;
 const INC_EMO = Object.fromEntries(INC_CATS);
 const isInc = i => i.type === 'inc';
 const emoOf = i => (isInc(i) ? INC_EMO : EMO)[i.cat] || '📦';
@@ -610,8 +622,8 @@ $('fileCsv').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const rows = (await readStatement(f)).map(r => r.map(c => String(c ?? '')));
-    const hi = rows.findIndex(r => r.some(c => /дата|date/i.test(c)) && r.some(c => /сумм|amount/i.test(c)));
-    if (hi < 0) throw new Error('Не нашёл колонки «Дата» и «Сумма»');
+    const hi = rows.findIndex(r => r.some(c => /дата|date/i.test(c)) && r.some(c => /сумм|amount|расход|списан|приход|зачисл|поступл/i.test(c)));
+    if (hi < 0) throw new Error("Не нашёл колонки «Дата» и «Сумма»");
     const h = rows[hi].map(c => c.toLowerCase().trim().replace(/\s+/g, ' '));
     const col = (...res) => { for (const re of res) { const i = h.findIndex(c => re.test(c)); if (i >= 0) return i; } return -1; };
     const cDate = col(/дата операции/, /^дата/, /date/);
@@ -622,26 +634,28 @@ $('fileCsv').onchange = async e => {
     const cStatus = col(/статус/, /status/);
     const cOut = col(/расход|списан/), cIn = col(/приход|зачисл|поступл/);
 
-    const keys = new Set(items.map(i => `${i.date}|${i.amount}|${i.raw ?? i.note}`));
-    let added = 0, skipped = 0;
+    const keys = new Set(items.map(i => `${isInc(i) ? '+' : ''}${i.date}|${i.amount}|${i.raw ?? i.note}`));
+    let added = 0, skipped = 0, incAdded = 0;
     for (const r of rows.slice(hi + 1)) {
       if (cStatus >= 0 && /fail|отклон|ошиб/i.test(r[cStatus] || '')) continue;
       const date = parseDate(r[cDate] || '');
       let amt;
-      if (cOut >= 0 && cOut !== cAmt) { amt = -Math.abs(parseNum(r[cOut])); if (!amt && cIn >= 0) continue; }
+      if (cOut >= 0 && cOut !== cAmt) { amt = -Math.abs(parseNum(r[cOut])); if (!amt && cIn >= 0) amt = Math.abs(parseNum(r[cIn])); }
       else amt = parseNum(r[cAmt]);
-      if (!date || !(amt < 0)) continue; // only expenses (negative)
-      const raw = (r[cDesc] || '').replace(/\s+/g, ' ').trim();
+      if (!date || !amt) continue;
+      const inc = amt > 0, raw = (r[cDesc] || '').replace(/\s+/g, ' ').trim();
+      if (inc && OWN_MOVE.test(raw + ' ' + (r[cCat] || ''))) continue;
       const amount = Math.round(Math.abs(amt) * 100) / 100;
-      const k = `${date}|${amount}|${raw}`;
+      const k = `${inc ? '+' : ''}${date}|${amount}|${raw}`;
       if (keys.has(k)) { skipped++; continue; }
       keys.add(k);
       const note = applyName(cleanDesc(raw));
-      items.push({ id: uid(), ts: Date.now(), amount, cat: mapCat(note, r[cCat] || '', cMcc >= 0 ? r[cMcc] : '', raw), note, raw, bankCat: r[cCat] || '', mcc: cMcc >= 0 ? r[cMcc] : '', date, src: 'bank' });
-      added++;
+      const cat = inc ? incCat(raw, r[cCat]) : mapCat(note, r[cCat] || '', cMcc >= 0 ? r[cMcc] : '', raw);
+      items.push({ id: uid(), ts: Date.now(), amount, cat, note, raw, bankCat: r[cCat] || '', mcc: cMcc >= 0 ? r[cMcc] : '', date, src: 'bank', ...(inc ? { type: 'inc' } : {}) });
+      added++; if (inc) incAdded++;
     }
     save(); render(); closeAll();
-    toast(`Импортировано: ${added}` + (skipped ? `, дубликатов: ${skipped}` : ''));
+    toast(`Импортировано: ${added}` + (incAdded ? ` (доходов: ${incAdded})` : '') + (skipped ? `, дубликатов: ${skipped}` : ''));
   } catch (err) { toast(err.message || 'Не удалось прочитать CSV'); }
 };
 
@@ -665,7 +679,7 @@ if (localStorage.getItem('cleanup.v') !== '3') {
     i.raw ??= i.note;
     const note = cleanDesc(i.raw);
     if (note !== i.note) { i.note = note; n++; }
-    if (i.cat === 'Другое') i.cat = mapCat(note, i.bankCat || '', i.mcc || '', i.raw);
+    if (i.cat === 'Другое' && !isInc(i)) i.cat = mapCat(note, i.bankCat || '', i.mcc || '', i.raw);
   }
   save(); localStorage.setItem('cleanup.v', '3');
   if (n) setTimeout(() => toast(`Почистил описания: ${n} ${plural(n, "операция", "операции", "операций")}`), 150);
